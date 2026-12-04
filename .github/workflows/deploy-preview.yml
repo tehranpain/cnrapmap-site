@@ -1,0 +1,96 @@
+name: Deploy public preview
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release containing public-site.zip
+        required: true
+        type: string
+      package_sha256:
+        description: SHA-256 of public-site.zip
+        required: true
+        type: string
+
+concurrency:
+  group: pages-preview
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - name: Download and validate public files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          PACKAGE_SHA: ${{ inputs.package_sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^preview-[0-9a-f]{7,40}$ ]]
+          [[ "$PACKAGE_SHA" =~ ^[0-9a-f]{64}$ ]]
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern public-site.zip
+          printf '%s  public-site.zip\n' "$PACKAGE_SHA" | sha256sum --check --status
+          python3 - <<'PY'
+          from pathlib import Path, PurePosixPath
+          import json
+          import stat
+          import zipfile
+
+          root_files = {"index.html", "401.html", "fans-cache.js"}
+          static_dirs = {"assets", "css", "data", "scripts"}
+          static_exts = {".js", ".css", ".jpg", ".png", ".svg", ".webp"}
+          dest = Path("public")
+          with zipfile.ZipFile("public-site.zip") as archive:
+              seen = set()
+              total = 0
+              for item in archive.infolist():
+                  name = item.filename.rstrip("/")
+                  parts = name.split("/")
+                  assert name not in seen and not any(not p or p.startswith(".") or "\\" in p for p in parts), name
+                  seen.add(name)
+                  assert not stat.S_ISLNK(item.external_attr >> 16), name
+                  assert not item.is_dir(), name
+                  suffix = PurePosixPath(name).suffix
+                  public_data = parts[:2] == ["live", "v1"] and suffix == ".json"
+                  public_static = parts[0] in static_dirs and len(parts) > 1 and suffix in static_exts
+                  assert name in root_files or public_data or public_static, name
+                  total += item.file_size
+              assert total < 100_000_000
+              assert root_files <= seen and "live/v1/summary.json" in seen
+              archive.extractall(dest)
+          summary = json.loads((dest / "live/v1/summary.json").read_text(encoding="utf-8"))
+          assert summary.get("schema") == 1 and summary.get("boards")
+          for name in ("index.html", "401.html"):
+              file = dest / name
+              html = file.read_text(encoding="utf-8")
+              assert "<head>" in html
+              file.write_text(html.replace("<head>", '<head>\n  <meta name="robots" content="noindex, nofollow">', 1), encoding="utf-8")
+          PY
+      - name: Upload public site
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: public
+          retention-days: 1
+
+  deploy:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Deploy preview
+        id: pages
+        uses: actions/deploy-pages@v4
