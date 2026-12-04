@@ -1,4 +1,4 @@
-name: Deploy public preview
+name: Deploy public map
 
 on:
   release:
@@ -13,6 +13,11 @@ on:
         description: SHA-256 of public-site.zip
         required: true
         type: string
+      site_mode:
+        description: Use the repository default, an isolated preview, or the production layout
+        default: configured
+        type: choice
+        options: [configured, preview, production]
 
 concurrency:
   group: pages-preview
@@ -56,17 +61,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
           PACKAGE_SHA: ${{ inputs.package_sha256 }}
+          SITE_MODE: ${{ inputs.site_mode == 'configured' && (vars.MAP_SITE_MODE || 'preview') || inputs.site_mode }}
         shell: bash
         run: |
           set -euo pipefail
           [[ "$RELEASE_TAG" =~ ^(preview-[a-f0-9]{7,40}|snapshot-[a-f0-9]{40}-[0-9]+-[0-9]+)$ ]]
           [[ "$PACKAGE_SHA" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$SITE_MODE" == preview || "$SITE_MODE" == production ]]
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern public-site.zip
           printf '%s  public-site.zip\n' "$PACKAGE_SHA" | sha256sum --check --status
           python3 - <<'PY'
           from pathlib import Path, PurePosixPath
           from hashlib import sha256
           import json
+          import os
           import re
           import stat
           import zipfile
@@ -95,6 +103,16 @@ jobs:
               archive.extractall(dest)
           summary = json.loads((dest / "live/v1/summary.json").read_text(encoding="utf-8"))
           assert summary.get("schema") == 1 and summary.get("boards")
+
+          if os.environ["SITE_MODE"] == "production":
+              index = dest / "index.html"
+              html = index.read_text(encoding="utf-8")
+              assert "<head>" in html and "noindex" not in html
+              canonical = '<link rel="canonical" href="https://cnrapmap.com/">'
+              marker = '<meta name="cnrapmap-build" content="' + os.environ["RELEASE_TAG"] + '">'
+              html = html.replace("<head>", "<head>\n  " + canonical + "\n  " + marker, 1)
+              index.write_text(html, encoding="utf-8")
+              raise SystemExit(0)
 
           preview_keys = {
               "scripts/app.js": ("rapMapSearchHistory", "rapMapMobileSearchHistory"),
@@ -141,6 +159,6 @@ jobs:
       name: github-pages
       url: ${{ steps.pages.outputs.page_url }}
     steps:
-      - name: Deploy preview
+      - name: Deploy public map
         id: pages
         uses: actions/deploy-pages@v4
