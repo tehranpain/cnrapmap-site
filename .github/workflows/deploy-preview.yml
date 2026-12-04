@@ -40,7 +40,9 @@ jobs:
           printf '%s  public-site.zip\n' "$PACKAGE_SHA" | sha256sum --check --status
           python3 - <<'PY'
           from pathlib import Path, PurePosixPath
+          from hashlib import sha256
           import json
+          import re
           import stat
           import zipfile
 
@@ -68,11 +70,34 @@ jobs:
               archive.extractall(dest)
           summary = json.loads((dest / "live/v1/summary.json").read_text(encoding="utf-8"))
           assert summary.get("schema") == 1 and summary.get("boards")
+
+          preview_keys = {
+              "scripts/app.js": ("rapMapSearchHistory", "rapMapMobileSearchHistory"),
+              "scripts/map-display.js": ("rapMapDisplayMode",),
+              "scripts/map-theme.js": ("rapMapColorTheme",),
+          }
+          versions = {}
+          for name, keys in preview_keys.items():
+              file = dest / name
+              script = file.read_text(encoding="utf-8")
+              for key in keys:
+                  literal = "'" + key + "'"
+                  assert script.count(literal) == 1, key
+                  script = script.replace(literal, "'cnrapmap.site.preview:" + key + "'")
+              contents = script.encode("utf-8")
+              file.write_bytes(contents)
+              versions[name] = sha256(contents).hexdigest()[:16]
           for name in ("index.html", "401.html"):
               file = dest / name
               html = file.read_text(encoding="utf-8")
               assert "<head>" in html
-              file.write_text(html.replace("<head>", '<head>\n  <meta name="robots" content="noindex, nofollow">', 1), encoding="utf-8")
+              html = html.replace("<head>", '<head>\n  <meta name="robots" content="noindex, nofollow">', 1)
+              if name == "index.html":
+                  for script, version in versions.items():
+                      prefix = "./" + script + "?v="
+                      html, count = re.subn(re.escape(prefix) + r'[^"]+', lambda _: prefix + version, html)
+                      assert count == 1, script
+              file.write_text(html, encoding="utf-8")
           PY
       - name: Upload public site
         uses: actions/upload-pages-artifact@v4

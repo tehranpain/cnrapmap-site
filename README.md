@@ -7,4 +7,5 @@ development source archive, data collectors, workspace files, or credentials
 belong here.
 
 Run the deployment workflow on `main` with the approved release tag and the
-SHA-256 of its `public-site.zip` asset. The preview is not intended for indexing.
+SHA-256 of its `public-site.zip` asset. The preview is not intended for indexing
+and uses separate browser settings from the production site.
