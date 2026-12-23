@@ -96,7 +96,7 @@ jobs:
                   suffix = PurePosixPath(name).suffix
                   public_data = parts[:2] == ["live", "v1"] and suffix == ".json"
                   public_static = parts[0] in static_dirs and len(parts) > 1 and suffix in static_exts
-                  assert name in root_files or public_data or public_static, name
+                  assert name in root_files or name == "mobiletest.html" or public_data or public_static, name
                   total += item.file_size
               assert total < 100_000_000
               assert root_files <= seen and "live/v1/summary.json" in seen
